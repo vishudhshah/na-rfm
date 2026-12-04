@@ -1,0 +1,57 @@
+# Data & model downloads from the notebook (~600 MB)
+downloads/
+cifar10/
+datasets/
+data/
+checkpoints/
+fid-refs/
+fid-tmp/
+Nov_4_assignment.pdf
+dsc180-na-rfm-results/
+results_section5/
+
+# Generated image scratch dirs
+out/
+
+# Model / data files (runs' outputs stay local; the report carries the distilled figures and tables)
+*.pkl
+*.npz
+*.tar.gz
+*.zip
+results_section5/**/*.pt
+results_section5/**/*.png
+
+# Python artefacts
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# LaTeX build artefacts
+*.aux
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.log
+*.out
+*.toc
+*.synctex.gz
+*.synctex(busy)
+*.thm
+*.xdv
+*.lof
+*.lot
+*.run.xml
+*.bcf
+_minted*/
+figure/
+!report/figure/
+!report/figure/**
+!report/table/
+!report/table/**
+
+# Editor / OS
+.vscode/
+*.code-workspace
+.history/
+.DS_Store

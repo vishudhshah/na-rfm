@@ -1,0 +1,358 @@
+% !TEX TS-program = lualatex
+% !BIB TS-program = bibtex
+\documentclass[12pt,letterpaper]{article}
+\usepackage{style/dsc180reportstyle} % import dsc180reportstyle.sty (already loads float, so [H] works)
+
+% Custom commands
+\newcommand{\fidclass}{FID\textsubscript{class}}
+\newcommand{\pending}[1]{{\color{red}\small[PENDING: #1]}}
+
+% Names for \autoref, so "Figure 1" (not just "1") is the clickable link
+\renewcommand{\sectionautorefname}{Section}
+\renewcommand{\subsectionautorefname}{Section}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%% Title and Authors
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\title{Reproducing NA-RFM on CIFAR-10: Gradient-Free Steering with Noise Alignment and RFM Directions}
+
+\author{Vishudh Shah \\
+  {\tt v8shah@ucsd.edu} \\\And
+  Prof.~Yusu Wang (Mentor) \\
+  {\tt yusuwang@ucsd.edu} \\}
+
+\begin{document}
+\maketitle
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%% Abstract and Links
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\begin{abstract}
+    Diffusion models generate high-quality images, but steering a pretrained unconditional model toward a target class usually requires either retraining with conditions or per-step classifier gradients.
+    Noise-Aligned RFM Steering (NA-RFM) \citep{wang2026narfm} avoids both by combining two offline-computed signals: a noise-alignment correction from class-conditional and full-data PCA statistics, applied at high noise, and a Recursive Feature Machine (RFM) activation direction, applied over intermediate and late sampling steps.
+    We reproduce the paper's CIFAR-10 label-guidance experiment with its public code: we build the two offline parts for all ten classes (per-class PCA filters with 1,000 directions and RFM directions from block-9 activations, with fit AUCs of 0.86 to 0.96), and we generate and evaluate images in five settings.
+    At 256 images per class, our noise-alignment-only rows match the paper almost exactly (accuracy 62.0\% vs.\ 62\% at $\lambda = 3$, and 79.8\% vs.\ 80\% at $\lambda = 8$), and unguided sampling sits at chance (7.4\%).
+    RFM-only reaches 90.2\% accuracy (paper: 94.8\%) and NA-RFM 83.2\% (paper: 96.6\%), so the accuracy-critical RFM stage reproduces only partially; notably, our NA-RFM scores below our RFM-only row, inverting the paper's ordering.
+    We additionally run NA-RFM at the paper's full 2,048 images per class \pending{2,048-row FID/accuracy} and a denser noise-alignment sweep over $\lambda \in \{1, 2, 3, 4, 8\}$ \pending{sweep summary}.
+    Timing at batch size 64 on a GTX 1080 Ti preserves the paper's relative pattern: noise alignment alone is cheapest (0.19\,s/image), RFM applied at every step the most expensive (0.38\,s/image), and NA-RFM adds only 0.6\% over unguided sampling.
+\end{abstract}
+
+\begin{center}
+Code: \url{https://github.com/vishudhshah/na-rfm}
+\end{center}
+
+\maketoc
+\clearpage
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%% Main Contents
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\section{Introduction}
+
+Diffusion models \citep{ho2020ddpm, song2021scorebased} generate images by learning to reverse a gradual noising process, and they now produce state-of-the-art samples on standard benchmarks.
+However, a pretrained unconditional model offers no direct way to request a particular class, attribute, or concept that was not part of its training condition.
+The standard remedy is guidance at sampling time: classifier guidance \citep{dhariwal2021diffusion} backpropagates through a noise-conditioned classifier, and classifier-free guidance (CFG) \citep{ho2022cfg} interpolates between conditional and unconditional predictions, but both require the condition to be built into the model or its classifiers.
+Training-free guidance methods \citep{ye2024tfg} steer a fixed model with off-the-shelf classifiers, yet they pay for this flexibility with per-step gradient computation through the diffusion network.
+
+Noise-Aligned RFM Steering (NA-RFM) \citep{wang2026narfm} is a recent post-hoc steering method that removes the inference-time gradients entirely.
+It builds two signals offline from labeled target examples: \emph{noise alignment}, a pixel-space correction computed from class-conditional and full-data PCA statistics that is applied while the image is still mostly noise, and \emph{RFM activation steering}, a target-discriminative direction in the U-Net's internal activations, learned with a Recursive Feature Machine \citep{radhakrishnan2024rfm} and reused across the intermediate and late sampling window through lightweight activation edits.
+On CIFAR-10 label guidance, the paper reports 96.6\% target accuracy at FID 41.4, versus 77.1\%/73.9 for the strongest training-free gradient baseline (TFG-4) and 86.0\%/41.9 for classifier guidance, alongside a 16$\times$ inference speedup over TFG.
+
+This project reproduces the paper's CIFAR-10 experiment end to end from its public code.
+We build the offline parts for all ten classes, generate images in the paper's five settings (unguided, noise alignment only at $\lambda = 3$ and $\lambda = 8$, RFM-only, and full NA-RFM), and compare our accuracy, per-class FID, and sampling time against Table~2 of the paper.
+Beyond the required replication, we run NA-RFM at the paper's full 2,048 images per class, where its FID becomes directly comparable to Table~2, and we measure a denser noise-alignment-only sweep ($\lambda \in \{1,2,3,4,8\}$), tracing the accuracy/FID trade-off the paper shows in its Figure~4.
+Our earlier checkpoint studied guidance and evaluation on the EDM model \citep{karras2022edm}; this project is an independent application of the same evaluation toolkit, label accuracy against a fixed evaluator and Fr\'echet Inception Distance (FID) \citep{heusel2017gans}, to a newer, gradient-free steering method.
+
+\subsection{Related Work}
+
+\paragraph{Diffusion models}
+Denoising diffusion probabilistic models \citep{ho2020ddpm} train a network to undo small Gaussian corruptions and generate by iterating the learned denoiser.
+\cite{song2021scorebased} unified these models with score matching through stochastic differential equations, and DDIM \citep{song2021ddim} gives a deterministic sampler that NA-RFM uses with 100 steps.
+Improved DDPM \citep{nichol2021improved} supplies the CIFAR-10 U-Net architecture and checkpoint used here, and EDM \citep{karras2022edm} reframed the design space of such models; our checkpoint examined EDM's sampler and CFG directly.
+
+\paragraph{Post-hoc guidance}
+Classifier guidance \citep{dhariwal2021diffusion} steers sampling with the gradient of a noise-conditioned classifier.
+Universal/training-free guidance methods \citep{bansal2023universalguidance} apply off-the-shelf classifiers to noisy images or denoised estimates, and TFG \citep{ye2024tfg} is the strongest of this family, using recursive gradient updates with a time-invariant guidance scale.
+All of these methods backpropagate through a classifier (and often through the diffusion model) at every step, which is exactly the cost NA-RFM removes.
+
+\paragraph{Activation steering and RFMs}
+In diffusion U-Nets, intermediate features act as semantic latents that support linear edits \citep{kwon2023hstats}, and Meng et al.\ \citep{meng2024activations} showed that U-Net blocks evaluated on noisy inputs are discriminative feature extractors.
+In language models, steering vectors added to internal activations bias generation without gradients \citep{beaglehole2026steering}.
+The Recursive Feature Machine \citep{radhakrishnan2024rfm} learns a Mahalanobis feature metric through the average gradient outer product (AGOP) of a kernel regressor; NA-RFM adapts it to learn one class-discriminative direction per target from limited labeled activations.
+
+\paragraph{Gaussian structure at high noise}
+Linear-Gaussian and PCA analyses approximate the diffusion model's denoising map at high noise \citep{li2024gaussian}, supporting noise alignment's design: at high noise, class means and leading principal directions carry a coarse steering signal, while fine details are suppressed.
+
+\subsection{Data}
+\label{sec:data}
+
+\paragraph{CIFAR-10}
+CIFAR-10 \citep{krizhevsky2009cifar} has 50,000 training and 10,000 test color images of size $32 \times 32$ in ten classes.
+We use the training split to build the offline parts: each class's PCA filters come from its 5,000 training images, the full-data PCA filters from all 50,000, and each class's RFM direction from forward-noised activations of 1,000 training images per class.
+Generated images are evaluated with a pretrained ConvNeXt-Tiny classifier \citep{liu2022convnet} (the paper's evaluator), and each class's FID compares its generated images against that class's 6,000 CIFAR-10 images (5,000 training + 1,000 test).
+
+\paragraph{A note on sample counts}
+FID improves (decreases) with more samples.
+Table~2 of the paper uses 2,048 images per class; our required replication uses 256, so our absolute FIDs are much higher than the paper's and only comparisons between settings at the same sample count are meaningful.
+Accuracy has no such bias, and the paper itself reports 97.9\% for NA-RFM and 94.3\% for RFM-only at 256 images per class in its Figures~7 and~8, which we use as the like-for-like accuracy references.
+Our additional 2,048-per-class NA-RFM run removes the FID bias for the flagship setting.
+
+\section{Methods}
+
+\subsection{Setup}
+
+All experiments use the paper's public repository (\texttt{na-rfm}) and the TFG code it builds on, each at a pinned commit, with the improved-DDPM unconditional CIFAR-10 U-Net.
+Sampling is deterministic DDIM with $\eta = 0$ and 100 steps, seeds 0 to 255 in every 256-per-class setting (0 to 2047 for the large run), and batch size 64.
+Everything ran on one NVIDIA GTX 1080 Ti on the UCSD DSMLP cluster.
+Our replication driver is resumable from disk: every generated class, evaluation, and table is written as a file, so interrupted runs (we survived one DSMLP pod preemption) skip completed work instead of repeating it.
+
+\subsection{Offline Part 1: PCA Filters for Noise Alignment}
+\label{sec:pca}
+
+Noise alignment follows the Gaussian/PCA approximation of the denoising map at high noise \citep{li2024gaussian}.
+For each class $c$ we compute the class mean $\mu_c$, the top 1,000 principal directions $V_c$, and their eigenvalues $\{\nu_{cj}\}$ from the class's 5,000 training images, and the analogous full-data statistics $(\mu_{\mathrm{all}}, V_{\mathrm{all}})$ from all 50,000.
+With $\tilde{x}_t = x_t/\alpha_t = x_0 + \sigma_t \epsilon$ the signal-normalized noisy image, the class-conditional PCA denoiser is
+\[
+    D_c(\tilde{x}_t; \sigma_t) = \mu_c + V_c \, \mathrm{diag}\!\left( \frac{\nu_{cj}}{\nu_{cj} + \sigma_t^2} \right) V_c^\top (\tilde{x}_t - \mu_c),
+\]
+and $D_{\mathrm{all}}$ is defined identically from the full-data statistics.
+The guidance signal is the difference $g^{\mathrm{PCA}}_t = D_c(\tilde{x}_t; \sigma_t) - D_{\mathrm{all}}(\tilde{x}_t; \sigma_t)$, added to the denoised estimate with strength $\lambda$ whenever the noise level is high.
+
+\subsection{Offline Part 2: RFM Directions from Forward Activations}
+\label{sec:rfm}
+
+For each class we fix a low-noise reference timestep $t_R = 93$ of the 1,000 training timesteps ($\sigma \approx 0.21$) and the U-Net block $\ell = $ \texttt{input\_blocks\_9}, the last encoder block before the bottleneck.
+We forward-noise 1,000 labeled training images per class to $t_R$, record the flattened block activations $h_i \in \mathbb{R}^{d_h}$, and train a binary RFM classifier for the target class against the remaining nine classes.
+The RFM iteratively updates a Mahalanobis metric $M$ from the average gradient outer product (AGOP) of its kernel-ridge predictor; because $d_h \approx 16{,}384$ while $N = 10{,}000 \ll d_h$, the eigenspace is computed in sample space from $G G^\top / N$, where $G$ stacks the activation gradients.
+The final steering direction is the eigenvalue-weighted, sign-corrected (Pearson-correlation sign) top-3 combination of the AGOP eigenvectors, normalized to unit length.
+
+The fit quality of each direction is measured by the AUC of the RFM classifier on held-out activations.
+Our ten directions reach AUCs between 0.858 (cat) and 0.955 (frog), with the majority above 0.89, so every class yields a confidently target-discriminative direction.
+
+\subsection{Online Steering}
+\label{sec:online}
+
+At each DDIM step the sampler runs the unsteered denoiser once to get the base denoised estimate $\hat{x}_0$.
+Both mechanisms then edit this estimate without any gradient computation:
+
+\begin{itemize}
+    \item \textbf{Noise alignment} is active while $\sigma_t \ge 3.33$, which covers the first 50 of the 100 DDIM steps; the estimate becomes $\hat{x}_0 \leftarrow \hat{x}_0 + \lambda \, g^{\mathrm{PCA}}_t$ with $\lambda = 3$ in the NA-RFM setting.
+    \item \textbf{RFM steering} is active while $\sigma_t \in [0.01,\, 11.69]$: one additional denoiser pass runs with the block-$\ell$ activation replaced by $H^{(\ell)}_{\mathrm{steered}} = H^{(\ell)} + w_{\mathrm{RFM}} \|H^{(\ell)}\|_F V^{(\ell)}_c$ ($w_{\mathrm{RFM}} = 1$), and the base estimate is extrapolated toward the steered one, $\hat{x}_0 \leftarrow \hat{x}_{0,\mathrm{base}} + s\,(\hat{x}_{0,\mathrm{rfm}} - \hat{x}_{0,\mathrm{base}})$, with amplification scale $s = 2$.
+\end{itemize}
+
+\subsection{The Five Settings and Metrics}
+
+We compare five settings at 256 images per class, matching the paper's Table~2 rows plus an unguided baseline:
+unguided sampling; noise alignment only at $\lambda = 3$ and at $\lambda = 8$ (applied over the same high-noise window, no RFM); RFM-only, which applies the activation edit at \emph{every} step; and full NA-RFM (noise alignment with $\lambda = 3$ in the high-noise window plus RFM steering with amplification $s = 2$ over its window).
+Metrics are target accuracy under the frozen ConvNeXt-Tiny evaluator, per-class FID against the class's 6,000 real images averaged over the ten classes, and sampling time per image at batch size 64 on the GTX 1080 Ti.
+
+\section{Results}
+
+\subsection{Main Comparison with the Paper}
+
+\autoref{tab:main} compares our five settings with the paper's Table~2.
+
+\begin{table}[H]
+    \caption{CIFAR-10 label guidance: our replication (256 images/class, GTX 1080 Ti) against the paper's Table~2 (2,048 images/class, A100).
+    Rows marked $^\dagger$ are external baselines reported by the paper only.
+    FIDs are not comparable across sample counts; accuracies are.}
+    \label{tab:main}
+    \resizebox{0.98\linewidth}{!}{\input{table/main_results}}
+\end{table}
+
+Three observations follow directly.
+First, the noise-alignment-only rows replicate almost exactly: our accuracies are 62.0\% and 79.8\% where the paper reports 62\% and 80\%, with the same qualitative FID ordering.
+Second, unguided sampling sits at chance (7.4\%), confirming the evaluator and the sampling pipeline are sound.
+Third, the RFM stage does not fully reproduce: our RFM-only accuracy is 90.2\% versus the paper's 94.8\% at 2,048 images/class (and 94.3\% at 256 in the paper's Figure~8), and our NA-RFM accuracy is 83.2\% versus the paper's 96.6\% (and 97.9\% at 256 in its Figure~7): a 14.7-point gap against the paper's own 256-image number.
+We discuss possible causes in \autoref{sec:discussion}.
+
+\subsection{Qualitative Samples}
+
+\autoref{fig:main_grids} shows the first 16 images of every class for the unguided and NA-RFM settings, in the style of the paper's Figures~9 and~10; the remaining three settings are in the appendix.
+
+\begin{figure}[H]
+    \centering
+    \begin{minipage}{0.42\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{figure/grid_unguided.png}
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.42\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{figure/grid_na_rfm.png}
+    \end{minipage}
+    \caption{First 16 samples per class (one class per row, CIFAR-10 order from airplane): unguided (left) versus NA-RFM (right).}
+    \label{fig:main_grids}
+\end{figure}
+
+The unguided samples ignore the requested class entirely, mixing objects across rows.
+The NA-RFM samples are dominated by the requested class in most rows, though visually similar classes (cat/dog, automobile/truck) still confuse the steering, consistent with the per-class accuracies in the appendix.
+
+\subsection{Per-Class Behavior}
+
+\autoref{tab:perclassfid} (appendix) breaks the average FID down by class.
+Two classes dominate the difficulty everywhere: bird and cat have the highest FIDs in every setting, while automobile, ship, and truck sit far below the average.
+The pattern matches the RFM AUCs: bird (0.889) and cat (0.858) have the weakest directions, and automobile, frog, and ship the strongest.
+Per-class accuracy (appendix \autoref{tab:perclassacc}) shows the same concentration: in the NA-RFM row, easy classes like airplane reach 99.2\% while the hardest stay below 60\%.
+
+\subsection{The 2,048-Image Row}
+
+The paper's Table~2 FIDs use 2,048 images per class, so we additionally ran full NA-RFM at that size (\pending{final timing}).
+
+\begin{table}[H]
+    \caption{NA-RFM at the paper's full sample count. Accuracy at 2,048/class; FID directly comparable with Table~2.}
+    \label{tab:large}
+    \pending{table: na\_rfm\_2048 accuracy + FID vs.\ paper's 96.6\% / 41.4}
+\end{table}
+
+\pending{paragraph interpreting the 2,048-row result once numbers land}
+
+\subsection{Noise-Alignment Strength Sweep}
+
+The paper's Figure~4 traces noise-alignment-only results over $\lambda$ on the accuracy/FID plane, with labeled points at $\lambda \in \{0, 3, 10\}$.
+We run the same setting at the denser grid $\lambda \in \{1, 2, 3, 4, 8\}$ (the $\lambda = 3$ and $\lambda = 8$ points are the Table~2 rows above) at 256 images per class.
+
+\begin{table}[H]
+    \caption{Noise alignment only over $\lambda$ (256 images/class).}
+    \label{tab:sweep}
+    \pending{table: lam sweep acc/FID for 1,2,3,4,8}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \pending{figure: lambda\_sweep.png accuracy vs FID}
+    \caption{Accuracy against FID for noise alignment only (ours) with the paper's reference points.}
+    \label{fig:sweep}
+\end{figure}
+
+\pending{paragraph: monotone accuracy rise and FID degradation with lambda; where our curve sits relative to the paper's}
+
+\subsection{Timing}
+
+\begin{table}[H]
+    \caption{Sampling time per image at batch size 64 on one GTX 1080 Ti (100 DDIM steps).}
+    \label{tab:timing}
+    \input{table/timing}
+\end{table}
+
+As the assignment notes, our times are not directly comparable to the paper's (A100, batch of 16), so we compare settings with each other.
+The relative pattern matches the method's design: noise alignment alone is cheapest (0.192\,s/image) because it adds only PCA matrix-vector products and no network evaluations; RFM applied at every step is the most expensive (0.382\,s/image, $+18\%$ over unguided) because roughly every other step needs a second, steered denoiser pass; and full NA-RFM costs essentially the same as unguided sampling ($+0.6\%$), since its RFM window is narrower than RFM-only's.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{The PCA stage replicates exactly}
+Both noise-alignment-only rows land within 0.2 accuracy points of the paper (62.0 vs.\ 62, 79.8 vs.\ 80), and the $\lambda$ trade-off direction (stronger alignment buys accuracy at real FID cost) matches the paper's Figure~4.
+This stage involves no learned network internals, only dataset statistics, which presumably makes it robust to small implementation and environment differences.
+
+\paragraph{The RFM stage reproduces only partially}
+Our RFM-only accuracy is 4.6 points below the paper (90.2 vs.\ 94.8), and NA-RFM is 14.7 points below the paper's own 256-image number (83.2 vs.\ 97.9).
+Because unguided accuracy sits at chance and the evaluator is the paper's own, the gap is not a broken pipeline; it lives in the learned directions or their application.
+Candidate causes, in order of our current suspicion: (i) RFM fit quality: our AUCs (0.86 to 0.96) may sit below the paper's, which would directly lower steering precision on hard classes; (ii) guidance-window discretization: our windows are expressed in $\sigma$-units and mapped onto 100 DDIM steps, and small rounding differences shift where activation edits begin and end; (iii) the amplification scale $s = 2$ interacting with 256-sample noise; (iv) evaluator-version drift in the ConvNeXt checkpoint.
+The 2,048-image row (\autoref{tab:large}) separates sampling noise from systematic error: if accuracy at the paper's sample count recovers toward 96\%, per-class sampling noise was the driver; if it stays near 83\%, the gap is systematic.
+
+\paragraph{Our NA-RFM orders below our RFM-only}
+The paper finds NA-RFM (96.6\%) above RFM-only (94.8\%); we find the opposite (83.2\% vs.\ 90.2\%) at near-identical FIDs (94.0 vs.\ 94.9).
+This inversion suggests that in our runs, adding the high-noise PCA correction on top of RFM steering hurts rather than helps: perhaps the double edit (steered pass plus $\lambda = 3$ PCA correction) over-corrects at moderate noise where the two windows overlap.
+The $\lambda$-sweep and the 2,048-row together should clarify whether this is a sample-size artifact or a real sensitivity to the steering-strength defaults.
+
+\paragraph{Where the inversion comes from: a per-class decomposition}
+\autoref{fig:auc_delta} plots, per class, the accuracy change from adding noise alignment on top of RFM steering (NA-RFM minus RFM-only) against the class's RFM direction quality (its fit AUC from \autoref{sec:rfm}).
+The per-class change ranges from $-9.0$ points (ship) to $+4.3$ (deer) with a mean of $-0.6$: the inversion is not spread across the board but concentrated in ship ($-9.0$) and truck ($-7.0$).
+At 256 images per class, a per-class accuracy difference near 90\% carries a standard error of roughly 2.7 points, so ship and truck are the only classes clearly outside the noise band, and both have among the best RFM directions (AUC 0.943).
+The correlation between direction quality and the accuracy change is weakly negative and not significant over ten classes (Pearson $r=-0.30$), and the per-class FID change is uncorrelated with direction quality ($r=-0.06$).
+Direction quality therefore does not explain where the added guidance hurts; the pattern is consistent with an interaction between the two guidance mechanisms that only appears where label guidance is already effective, which the $\lambda$ sweep probes directly.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\textwidth]{figure/fig_auc_delta.png}
+    \caption{Per-class accuracy change from adding noise alignment to RFM steering (NA-RFM minus RFM-only, 256 images per class) against the RFM direction's fit AUC. The shaded band marks one standard error of a per-class difference at this sample count ($\approx 2.7$ points); only ship and truck fall outside it, and both have strong directions.}
+    \label{fig:auc_delta}
+\end{figure}
+
+\paragraph{FID levels are a sample-count effect, not a quality collapse}
+Every generated set's FID is far above the paper's, which is expected: 256 samples per class gives a biased, high-variance FID, while the paper's 2,048 samples approach its reported values.
+The within-table ordering still carries signal: NA-only $\lambda = 8$ has the worst FID (111.0) despite high accuracy, reproducing the paper's observation that strong alignment degrades sample quality.
+
+\paragraph{Limitations}
+\begin{itemize}
+    \item All 256-per-class FIDs are inflated by sample count and comparable only within this report; the 2,048-image row is the only directly paper-comparable FID.
+    \item Our replication runs a single seed block (0 to 255) per setting, so row-level accuracies carry several tenths of a point of sampling noise, and per-class accuracies carry much more.
+    \item Our $\lambda$ grid ($\{1,2,3,4,8\}$) is denser but not identical to the paper's Figure~4 points ($\{0,3,10\}$).
+    \item Times are measured on a GTX 1080 Ti at batch 64 and compared only across settings, per the assignment's guidance.
+    \item The RFM-only and NA-RFM per-class accuracies come from the sampling runs' own logs at 256 images per class.
+\end{itemize}
+
+\section{Conclusion}
+
+We reproduced the NA-RFM paper's CIFAR-10 experiment end to end from its public code: both offline parts for all ten classes, five sampling settings at 256 images per class with the paper's evaluator and per-class FID protocol, the paper's full 2,048-image setting, and a denser noise-alignment sweep.
+The dataset-statistics stage (noise alignment) replicates almost exactly, including its $\lambda$ trade-off.
+The learned-direction stage (RFM steering) reproduces only partially: our accuracies land 4.6 to 14.7 points below the paper's, and our NA-RFM orders below RFM-only, inverting the paper's ranking at matching FID.
+The remaining work on this report's numbers is to pin down whether that gap is sampling noise or a systematic configuration difference, using the 2,048-image run and the $\lambda$ sweep; either way, the replication documents exactly which parts of a modern gradient-free steering method transfer cleanly to an independent reproduction and which do not.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%% Reference / Bibliography
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\makereference
+
+\bibliography{reference}
+\bibliographystyle{style/dsc180bibstyle}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%% Appendix
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\clearpage
+\makeappendix
+
+\subsection{Per-Class FID}
+
+\begin{table}[H]
+    \caption{Per-class FID at 256 images per class (each class against its 6,000 real images).}
+    \label{tab:perclassfid}
+    \resizebox{\linewidth}{!}{\input{table/per_class_fid}}
+\end{table}
+
+\subsection{Per-Class Accuracy}
+
+\begin{table}[H]
+    \caption{Per-class accuracy (\%) at 256 images per class under the ConvNeXt-Tiny evaluator.}
+    \label{tab:perclassacc}
+    \resizebox{\linewidth}{!}{\input{table/per_class_acc}}
+\end{table}
+
+\subsection{Sample Grids for the Remaining Settings}
+
+\begin{figure}[H]
+    \centering
+    \begin{minipage}{0.44\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{figure/grid_na_only_lam3.png}
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.44\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{figure/grid_na_only_lam8.png}
+    \end{minipage}
+    \caption{First 16 samples per class: noise alignment only at $\lambda = 3$ (left) and $\lambda = 8$ (right).}
+    \label{fig:na_grids}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.45\textwidth]{figure/grid_rfm_only_every_step.png}
+    \caption{First 16 samples per class: RFM-only (applied at every step).}
+    \label{fig:rfm_grid}
+\end{figure}
+
+\subsection{AI Use}
+
+AI (Hermes Agent with model GLM 5.3 Flash) was used to help understand the NA-RFM paper and codebase, adapt and debug the driver scripts, recover from pod preemptions on DSMLP, build the tables and figures from the saved outputs, refine the language of our own drafts, keep the README current, and cross-check our interpretations of results.
+The experimental design, first drafts, result interpretations, most of the \LaTeX{} and all final decisions are our own, and every reported number was checked against the saved outputs.
+The full summary, representative prompts and validation steps are in \href{https://github.com/vishudhshah/na-rfm/blob/main/AI_USE.md}{\texttt{AI\_USE.md}} in the repository.
+
+\end{document}
