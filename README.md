@@ -15,6 +15,11 @@ What I did:
 - Evaluated the NA-only guidance strength at λ of 3 and 8.
 - Evaluated every row with a frozen ConvNeXt-Tiny classifier (accuracy) and per-class FID against the class's 6,000 CIFAR-10 training images.
 
+Beyond the starter notebook, which demonstrates the method on 64 car images, I wrote the two resumable driver scripts that generalize it to all ten classes and every setting in Table 2.
+I am extending the replication with the paper's full 2,048-image NA-RFM row and a denser noise-alignment sweep.
+The sweep adds λ of 1, 2 and 4 on top of the Table 2 rows at 3 and 8.
+The report also goes past the headline numbers: it decomposes the noise-alignment gain per class against RFM direction quality and examines the FID sample-count effect.
+
 The report is at [`report/report.pdf`](report/report.pdf).
 
 ## Repository structure
