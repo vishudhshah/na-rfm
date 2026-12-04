@@ -304,7 +304,19 @@ def sample_class(
 
 
 def write_summary(path: Path, rows: Iterable[dict]) -> None:
+    # Merge with any existing summary so per-class resumable invocations accumulate
+    # (each invocation rewrites the file; without the merge the last class wins).
     rows = list(rows)
+    merged: dict = {}
+    if path.exists():
+        try:
+            for row in json.loads(path.read_text()).get("classes", []):
+                merged[int(row["class_idx"])] = row
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+            merged = {}
+    for row in rows:
+        merged[int(row["class_idx"])] = row
+    rows = [merged[k] for k in sorted(merged)]
     avg = sum(float(row["accuracy"]) for row in rows) / len(rows) if rows else 0.0
     payload = {"average_accuracy": avg, "classes": rows}
     path.parent.mkdir(parents=True, exist_ok=True)
