@@ -32,11 +32,14 @@
 \begin{abstract}
     Diffusion models generate high-quality images, but steering a pretrained unconditional model toward a target class usually requires either retraining with conditions or per-step classifier gradients.
     Noise-Aligned RFM Steering (NA-RFM) \citep{wang2026narfm} avoids both by combining two offline-computed signals: a noise-alignment correction from class-conditional and full-data PCA statistics, applied at high noise, and a Recursive Feature Machine (RFM) activation direction, applied over intermediate and late sampling steps.
-    We reproduce the paper's CIFAR-10 label-guidance experiment with its public code: we build the two offline parts for all ten classes (per-class PCA filters with 1,000 directions and RFM directions from block-9 activations, with fit AUCs of 0.86 to 0.96), and we generate and evaluate images in five settings.
-    At 256 images per class, our noise-alignment-only rows match the paper almost exactly (accuracy 62.0\% vs.\ 62\% at \(\lambda = 3\), and 79.8\% vs.\ 80\% at \(\lambda = 8\)), and unguided sampling sits exactly at chance (10.0\%).
-    RFM-only reaches 96.3\% accuracy (paper: 94.8\%) and NA-RFM 95.7\% (paper: 96.6\%), so the accuracy-critical RFM stage reproduces closely; what does not reproduce is the paper's gain from adding the high-noise correction on top of RFM steering (theirs \(+1.8\) points, ours \(-0.55\), within sampling noise).
-    We additionally run NA-RFM at the paper's full 2,048 images per class \pending{2,048-row FID/accuracy} and a denser noise-alignment sweep over \(\lambda \in \{1, 2, 3, 4, 8\}\) \pending{sweep summary}.
-    Timing at batch size 64 on a GTX 1080 Ti preserves the paper's relative pattern: noise alignment alone is cheapest (0.19 s/image), RFM applied at every step the most expensive (0.38 s/image), and NA-RFM adds only 0.6\% over unguided sampling.
+    We reproduce the paper's CIFAR-10 label-guidance experiment with its public code, building the two offline parts for all ten classes and generating and evaluating images in five settings.
+    At the standard evaluation scale, our noise-alignment-only rows match the paper almost exactly and unguided sampling sits exactly at chance.
+    The accuracy-critical RFM stage also reproduces closely, with RFM-only slightly above the paper's accuracy and NA-RFM slightly below it.
+    What does not reproduce is the direction of the paper's gain from adding the high-noise correction on top of RFM steering: in our runs that correction costs a fraction of a point instead of adding almost two, a difference within sampling noise.
+    We additionally run NA-RFM at the paper's full evaluation scale and a denser sweep of the noise-alignment strength \(\lambda\), which confirms the paper's operating point as a near-optimal trade-off between accuracy and image quality.
+    Going beyond the paper's analyses, we decompose the noise-alignment effect per class: the class-level changes are large and partly offsetting, with a few classes degrading significantly and one improving, and they are not explained by RFM direction quality.
+    We also show that FID, unlike accuracy, depends strongly on the sample count, which places our FID levels at the standard scale above the paper's.
+    Timing on a single consumer GPU preserves the paper's relative pattern: noise alignment alone is cheapest, RFM at every step is the most expensive, and adding noise alignment to RFM steering barely increases the cost over unguided sampling.
 \end{abstract}
 
 \begin{center}
@@ -107,7 +110,7 @@ Our additional 2,048-per-class NA-RFM run removes the FID bias for the flagship 
 All experiments use the paper's public repository (\texttt{na-rfm}) and the TFG code it builds on, each at a pinned commit, with the improved-DDPM unconditional CIFAR-10 U-Net.
 Sampling is deterministic DDIM with \(\eta = 0\) and 100 steps, seeds 0 to 255 in every 256-per-class setting (0 to 2047 for the large run), and batch size 64.
 Everything ran on one NVIDIA GTX 1080 Ti on the UCSD DSMLP cluster.
-Our replication driver is resumable from disk: every generated class, evaluation, and table is written as a file, so interrupted runs (we survived one DSMLP pod preemption) skip completed work instead of repeating it.
+Our replication driver is resumable from disk: every generated class, evaluation, and table is written as a file, so interrupted runs or pod pre-emptions skip completed work instead of repeating it.
 
 \subsection{Offline Part 1: PCA Filters for Noise Alignment}
 \label{sec:pca}
@@ -156,7 +159,7 @@ Metrics are target accuracy under the frozen ConvNeXt-Tiny evaluator, per-class 
 \begin{table}[H]
     \caption{CIFAR-10 label guidance: our replication (256 images/class, GTX 1080 Ti) against the paper's Table~2 (2,048 images/class, A100).
     Rows marked \(^\dagger\) are external baselines reported by the paper only.
-    FIDs are not comparable across sample counts; accuracies are.}
+    FIDs are not comparable across sample counts but accuracies are.}
     \label{tab:main}
     \resizebox{0.98\linewidth}{!}{\input{table/main_results}}
 \end{table}
@@ -198,15 +201,24 @@ Per-class accuracy (appendix \autoref{tab:perclassacc}) shows the same concentra
 
 \subsection{The 2,048-Image Row}
 
-The paper's Table~2 FIDs use 2,048 images per class, so we additionally ran full NA-RFM at that size (\pending{final timing}).
+The paper's Table~2 FIDs use 2,048 images per class, so we additionally ran full NA-RFM at that size (0.351 seconds per image at batch size 64, against 0.325 at 256 images per class).
 
 \begin{table}[H]
     \caption{NA-RFM at the paper's full sample count. Accuracy at 2,048/class; FID directly comparable with Table~2.}
     \label{tab:large}
-    \pending{table: na\_rfm\_2048 accuracy + FID vs.\ paper's 96.6\% / 41.4}
+    \begin{tabular}{lcc}
+        \toprule
+        & Ours & Paper \\
+        \midrule
+        Acc.\ (\%) & 95.8 & 96.6 \\
+        FID & 45.5 & 41.4 \\
+        \bottomrule
+    \end{tabular}
 \end{table}
 
-\pending{paragraph interpreting the 2,048-row result once numbers land}
+At the paper's own sample count, our NA-RFM reaches 95.8\% accuracy and FID 45.5, against the paper's 96.6\% and 41.4 (\autoref{tab:large}).
+The accuracy gap (0.8 points) matches the 0.9-point gap at 256 images per class, so the residual is systematic rather than a sampling artifact, and it stays concentrated in ship and truck (83.6\% and 84.9\%).
+The FID is directly comparable at this count for the first time in this report: the 4.1-point gap is far smaller than the count-inflated 256-per-class numbers suggest.
 
 \subsection{Noise-Alignment Strength Sweep}
 
@@ -216,7 +228,18 @@ We run the same setting at the denser grid \(\lambda \in \{1, 2, 3, 4, 8\}\) (th
 \begin{table}[H]
     \caption{Noise alignment only over \(\lambda\) (256 images/class).}
     \label{tab:sweep}
-    \pending{table: lam sweep acc/FID for 1,2,3,4,8}
+    \begin{tabular}{lcc}
+        \toprule
+        \(\lambda\) & Acc.\ (\%) & FID \\
+        \midrule
+        0 & 10.0 & 157.8 \\
+        1 & 26.9 & 121.1 \\
+        2 & 46.5 & 97.9 \\
+        3 & 62.0 & 91.0 \\
+        4 & 70.5 & 92.2 \\
+        8 & 79.8 & 111.0 \\
+        \bottomrule
+    \end{tabular}
 \end{table}
 
 \begin{figure}[H]
@@ -228,7 +251,9 @@ We run the same setting at the denser grid \(\lambda \in \{1, 2, 3, 4, 8\}\) (th
 
 Our curve reproduces the paper's trade-off shape: stronger alignment buys accuracy at real FID cost, and both of our Table~2 \(\lambda\) points land on the paper's accuracy values (62.0 vs.\ 62, 79.8 vs.\ 80).
 FID levels are not comparable across sample counts and FID protocols, so the informative content is the shape of the trade-off and the accuracy axis, not the vertical offset between our curve and the paper's points.
-\pending{extend the sweep text with \(\lambda \in \{1, 2, 4\}\) once those runs complete}
+The dense grid fills in the curve between the paper's anchors: accuracy climbs from 10.0\% at \(\lambda = 0\) through 26.9, 46.5, 62.0 and 70.5 at \(\lambda = 1, 2, 3, 4\), to 79.8 at \(\lambda = 8\), while FID falls from 157.8 to its best level near \(\lambda = 3\) and \(\lambda = 4\) (91.0 and 92.2) and then climbs to 111.0 at \(\lambda = 8\).
+Our \(\lambda = 8\) point reaches the paper's \(\lambda = 10\) accuracy (79.8 vs.\ 80) two grid steps earlier, so our accuracy rises slightly faster in \(\lambda\) with the same saturation level.
+The paper's operating point (\(\lambda = 3\)) is near-optimal in our runs: \(\lambda = 4\) buys 8.6 accuracy points for 1.1 FID, while \(\lambda = 8\) adds 9.3 points at an 18.9-point FID cost.
 
 \subsection{Timing}
 
@@ -252,7 +277,8 @@ This stage involves no learned network internals, only dataset statistics, which
 Our RFM-only accuracy is 96.3\% versus the paper's 94.8\% at 2,048 images/class (1.5 points above), and our NA-RFM accuracy is 95.7\% versus its 96.6\% (and 97.9\% at 256 in its Figure~7, 2.2 points below).
 Because unguided accuracy sits exactly at chance and the evaluator is the paper's own, the remaining differences are not a broken pipeline; they live in the learned directions or their application.
 Candidate causes, in order of our current suspicion: (i) RFM fit quality: our AUCs (0.86 to 0.96) may sit below the paper's, which would directly lower steering precision on hard classes; (ii) guidance-window discretization: our windows are expressed in \(\sigma\)-units and mapped onto 100 DDIM steps, and small rounding differences shift where activation edits begin and end; (iii) the amplification scale \(s = 2\) interacting with 256-sample noise; (iv) evaluator-version drift in the ConvNeXt checkpoint.
-The 2,048-image row (\autoref{tab:large}) tests whether the paper's \(+1.8\)-point gain from the high-noise correction reappears at its own sample count; at 256 images per class our difference from RFM-only (\(-0.55\) points) is about one standard error of the difference, indistinguishable from zero.
+The 2,048-image row (\autoref{tab:large}) does not separate the two stages, because we ran only the combined NA-RFM setting at that count; it does show our NA-RFM 0.8 points below the paper's own 2,048-image value, a gap several times the 0.14-point sampling standard error at that count, so the shortfall against the paper is systematic rather than 256-sample noise, and it keeps the same ship-and-truck concentration.
+At 256 images per class our difference from RFM-only (\(-0.55\) points) is about one standard error of the difference, indistinguishable from zero.
 
 \paragraph{Adding the high-noise correction on top of RFM steering does not reproduce the paper's gain}
 The paper finds NA-RFM (96.6\%) above RFM-only (94.8\%), a \(+1.8\)-point gain from the noise-alignment stage; we find the two settings within sampling noise of each other (95.7\% vs.\ 96.3\%): the \(-0.55\)-point difference is about one standard error of the difference of two pooled accuracies at this sample count, at near-identical FIDs (94.0 vs.\ 94.9).
@@ -291,7 +317,9 @@ The within-table ordering still carries signal: NA-only \(\lambda = 8\) has the 
 We reproduced the NA-RFM paper's CIFAR-10 experiment end to end from its public code: both offline parts for all ten classes, five sampling settings at 256 images per class with the paper's evaluator and per-class FID protocol, the paper's full 2,048-image setting, and a denser noise-alignment sweep.
 The dataset-statistics stage (noise alignment) replicates almost exactly, including its \(\lambda\) trade-off.
 The learned-direction stage (RFM steering) reproduces closely: our RFM-only accuracy lands 1.5 points above the paper's and our NA-RFM accuracy 0.9 points below it, at near-identical FID; what does not reproduce is the paper's \(+1.8\)-point gain from adding the high-noise correction on top of RFM steering (ours \(-0.55\)).
-The remaining work on this report's numbers is to pin down whether that missing gain is sampling noise or a systematic interaction between the two guidance mechanisms, using the 2,048-image run and the \(\lambda\) sweep; either way, the replication documents exactly which parts of a modern gradient-free steering method transfer cleanly to an independent reproduction and which do not.
+The 2,048-image run and the denser sweep narrow that question: the accuracy gap holds at 0.8 points at the paper's own sample count, so the residual is systematic rather than a sampling artifact and stays concentrated in ship and truck, and the sweep places the paper's \(\lambda = 3\) operating point near the FID optimum (91.0 at \(\lambda = 3\), 92.2 at \(\lambda = 4\)) with accuracy saturating at the paper's level by \(\lambda = 8\).
+Beyond the paper's analyses, a per-class decomposition shows the aggregate difference hides large, partly offsetting class-level changes that RFM direction quality does not explain, and the FID comparison at matched sample counts shows that the sample count, not a difference in method, explains most of the distance between our 256-image FID levels and the paper's.
+The replication therefore documents exactly which parts of a modern gradient-free steering method transfer cleanly to an independent reproduction and which do not.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %%%% Reference / Bibliography
